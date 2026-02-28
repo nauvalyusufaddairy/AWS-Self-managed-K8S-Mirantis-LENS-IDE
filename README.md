@@ -1,7 +1,3 @@
-Berikut versi Markdown yang sudah dirapikan, diperjelas tata bahasanya, dan lebih clean untuk dokumentasi internal kamu 👇
-
----
-
 # 🚀 Integrasi Kubernetes (Self-Managed di AWS) dengan Mirantis Lens
 
 Panduan ini digunakan untuk menghubungkan cluster Kubernetes self-managed di AWS EC2 ke:
@@ -35,10 +31,8 @@ Tambahkan:
 
 ```bash
 sudo kubeadm init phase certs apiserver \
-  --apiserver-cert-extra-sans=127.0.0.1,52.77.209.11
+  --apiserver-cert-extra-sans=127.0.0.1, <ip public master node>
 ```
-
-Ganti `52.77.209.11` dengan **Public IP Master Node kamu**.
 
 ---
 
@@ -167,5 +161,3 @@ Jika semua langkah benar:
 ✔ Bisa monitoring dengan Lens
 
 ---
-
-Kalau kamu mau, saya bisa buatkan versi dokumentasi yang lebih formal untuk kebutuhan SOP perusahaan kamu juga 👍

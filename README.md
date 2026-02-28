@@ -1,143 +1,171 @@
-# Setup Kubernetes Cluster Setelah Inisialisasi Terraform
-
-Setelah proses inisialisasi Terraform selesai, lakukan langkah-langkah berikut untuk mengkonfigurasi Kubernetes cluster.
+Berikut versi Markdown yang sudah dirapikan, diperjelas tata bahasanya, dan lebih clean untuk dokumentasi internal kamu 👇
 
 ---
 
-## 1. Masuk ke Master Node
+# 🚀 Integrasi Kubernetes (Self-Managed di AWS) dengan Mirantis Lens
 
-Login ke server master melalui SSH.
+Panduan ini digunakan untuk menghubungkan cluster Kubernetes self-managed di AWS EC2 ke:
+
+> Lens Desktop (Mirantis Lens)
+
+Metode yang digunakan:
+
+- Regenerasi sertifikat API Server dengan tambahan SAN
+- SSH Tunneling (lebih aman daripada membuka port 6443 ke publik)
 
 ---
 
-## 2. Load Kernel Module
+# 🛠 1️⃣ Backup Sertifikat API Server Lama
 
-Buat file konfigurasi module:
-
-```bash
-cat <<EOF | sudo tee /etc/modules-load.d/k8s.conf
-overlay
-br_netfilter
-EOF
-```
-
-Load module:
+Jalankan di **master node**:
 
 ```bash
-sudo modprobe overlay
-sudo modprobe br_netfilter
+sudo mv /etc/kubernetes/pki/apiserver.crt /tmp/
+sudo mv /etc/kubernetes/pki/apiserver.key /tmp/
 ```
 
 ---
 
-## 3. Aktifkan IP Forwarding
+# 🔐 2️⃣ Generate Ulang Sertifikat dengan Tambahan SAN
 
-Buat file konfigurasi sysctl:
+Tambahkan:
+
+- `127.0.0.1`
+- Public IP Master Node
 
 ```bash
-cat <<EOF | sudo tee /etc/sysctl.d/k8s.conf
-net.bridge.bridge-nf-call-iptables  = 1
-net.bridge.bridge-nf-call-ip6tables = 1
-net.ipv4.ip_forward                 = 1
-EOF
+sudo kubeadm init phase certs apiserver \
+  --apiserver-cert-extra-sans=127.0.0.1,52.77.209.11
+```
+
+Ganti `52.77.209.11` dengan **Public IP Master Node kamu**.
+
+---
+
+# 🔄 3️⃣ Restart API Server
+
+Karena Kubernetes menggunakan static pod, cukup hapus pod-nya dan nanti akan otomatis dibuat ulang.
+
+Cek pod:
+
+```bash
+sudo crictl pods | grep kube-apiserver
+```
+
+Restart kubelet jika diperlukan:
+
+```bash
+sudo systemctl restart kubelet
 ```
 
 ---
 
-## 4. Apply Perubahan Tanpa Reboot
+# ✅ 4️⃣ Verifikasi Sertifikat Baru
+
+Pastikan SAN sudah mencantumkan IP yang baru:
 
 ```bash
-sudo sysctl --system
+openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -text | grep -A5 "Subject Alternative"
+```
+
+Harus muncul:
+
+- `127.0.0.1`
+- `<Public IP Master Node>`
+
+Jika sudah muncul, sertifikat valid.
+
+---
+
+# 📂 5️⃣ Copy kubeconfig dari Master Node
+
+Cek konfigurasi server:
+
+```bash
+cat ~/.kube/config | grep server
+```
+
+Salin isi file `~/.kube/config` ke laptop kamu dan simpan sebagai:
+
+```bash
+config-aws-k8s.yml
 ```
 
 ---
 
-## 5. Inisialisasi kubeadm pada Master
+# 🔒 6️⃣ SSH Tunneling (Recommended & Secure)
 
-> Jangan lupa copy **join command** yang muncul setelah perintah ini dijalankan.
+Jalankan di **laptop kamu**:
 
 ```bash
-sudo kubeadm init --pod-network-cidr=192.168.0.0/16
+ssh -i "lokasi/file.pem" \
+  -L 6443:<PRIVATE_IP_MASTER>:6443 \
+  ubuntu@<PUBLIC_IP_MASTER> -N
+```
+
+Contoh:
+
+```bash
+ssh -i "mykey.pem" \
+  -L 6443:10.0.1.10:6443 \
+  ubuntu@52.77.209.11 -N
+```
+
+Penjelasan:
+
+- `-L 6443:PRIVATE_IP:6443` → Forward API Server ke localhost
+- `-N` → Tidak menjalankan command, hanya tunneling
+
+---
+
+# ⚙️ 7️⃣ Edit kubeconfig untuk Lens
+
+Buka file `config-aws-k8s.yml` dan ubah bagian:
+
+```yaml
+server: https://<PRIVATE_IP_MASTER>:6443
+```
+
+Menjadi:
+
+```yaml
+server: https://127.0.0.1:6443
 ```
 
 ---
 
-## 6. Buat Folder `.kube` di Home Directory User Ubuntu
+# 🖥 8️⃣ Import ke Lens
 
-```bash
-mkdir -p $HOME/.kube
-```
-
----
-
-## 7. Copy File Config ke Folder User
-
-```bash
-sudo cp -i /etc/kubernetes/admin.conf $HOME/.kube/config
-```
+1. Buka Lens Desktop
+2. Add Cluster / Add New Connection
+3. Pilih file `config-aws-k8s.yml`
+4. Jika tidak ada error → seluruh asset Kubernetes akan tampil 🎉
 
 ---
 
-## 8. Ubah Kepemilikan File
+# 🔥 Best Practice (Keamanan)
 
-Agar user `ubuntu` bisa mengakses tanpa sudo:
+✅ Gunakan SSH Tunnel atau VPN
+❌ Jangan buka port 6443 ke `0.0.0.0/0`
 
-```bash
-sudo chown $(id -u):$(id -g) $HOME/.kube/config
-```
+Untuk production environment, pertimbangkan:
 
----
-
-## 9. Install Calico Network Plugin
-
-```bash
-kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.25.0/manifests/calico.yaml
-```
+- Bastion Host
+- WireGuard VPN
+- Private subnet only cluster
 
 ---
 
-## 10. Cek Status Master Node
+# 🎯 Hasil Akhir
 
-```bash
-kubectl get node
-```
+Jika semua langkah benar:
 
-Jika status **Ready** berarti berhasil.
-Jika **NotReady**, tunggu ±5 menit lalu cek kembali.
-
----
-
-# Konfigurasi Worker Nodes
-
-## 11. Pada worker-01
-
-- Lakukan langkah **Load Kernel Module** (Step 2)
-- Lakukan langkah **Aktifkan IP Forwarding** (Step 3)
-- Jalankan **join command** yang sudah dicopy dari master
+✔ Nodes terlihat
+✔ Pods terlihat
+✔ Bisa exec shell
+✔ Bisa port-forward
+✔ Bisa monitoring dengan Lens
 
 ---
 
-## 12. Pada worker-02
-
-- Lakukan langkah **Load Kernel Module** (Step 2)
-- Lakukan langkah **Aktifkan IP Forwarding** (Step 3)
-- Jalankan **join command** yang sudah dicopy dari master
-
----
-
-## 13. Verifikasi Seluruh Node (Di Master)
-
-```bash
-kubectl get node
-```
-
-Jika berhasil semua node termasuk master akan tampil
-| Node Name | Status | Role |
-|-----------------|--------|----------------|
-| k8s-master | Ready | control-plane |
-| k8s-worker-01 | Ready | worker |
-| k8s-worker-02 | Ready | worker |
-
----
-
-Cluster Kubernetes berhasil dikonfigurasi.
+Kalau kamu mau, saya bisa buatkan versi dokumentasi yang lebih formal untuk kebutuhan SOP perusahaan kamu juga 👍
